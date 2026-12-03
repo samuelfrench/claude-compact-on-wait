@@ -4,7 +4,9 @@
 
 - v0.1.0, written against Claude Code 2.1.334's hooks-module API, tested on 2.1.335: hooks module (`hooks/register.ts`), pure decision logic (`hooks/logic.ts`).
 - Tests: `node --test test/logic.spec.ts` (37 pass), `claude plugin test .` (18 pass), `claude plugin validate .` passes (warnings: no icon).
-- End-to-end proof in real interactive sessions (`scripts/e2e.sh`, plus the same by hand): background shell and background subagent both compacted after the turn ended (about 37k to 6k tokens), and each task's completion notification arrived after the compact boundary. A draft in the prompt box deferred the compaction until it was cleared; the default 100k minimum skipped a 37k context.
+- End-to-end proof in real interactive sessions (`scripts/e2e.sh`, plus the same by hand): background shell and background subagent both compacted after the turn ended (about 37k to 6k tokens), and each task's completion notification arrived after the compact boundary. A draft in the prompt box deferred the compaction until it was cleared; the default 100k minimum skipped a 37k context. `scripts/e2e.sh` passed on commit 8de2974 (boundary 01:20:12Z, 36,831 to 5,837 tokens; notification 01:20:46Z).
+- CI (`.github/workflows/test.yml`, GitHub-hosted, pins `@anthropic-ai/claude-code@2.1.335`) green on 8de2974.
+- Published public 2026-12-02 (created private, full-history gitleaks clean, then made public).
 
 ## Known limits (see README "Limits")
 
