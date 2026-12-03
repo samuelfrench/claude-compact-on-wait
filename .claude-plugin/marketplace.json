@@ -1,0 +1,14 @@
+{
+  "name": "compact-on-wait",
+  "description": "Claude Code plugin that compacts the conversation while the session waits on background work.",
+  "owner": {
+    "name": "Samuel French"
+  },
+  "plugins": [
+    {
+      "name": "compact-on-wait",
+      "source": "./",
+      "description": "Compacts the main conversation automatically while the session waits on background work."
+    }
+  ]
+}

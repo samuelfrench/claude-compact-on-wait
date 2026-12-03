@@ -1,0 +1,117 @@
+# compact-on-wait
+
+A Claude Code plugin that compacts the conversation automatically while the session is only waiting on background work.
+
+You start a long job in the background (a subagent, a workflow, `npm test` with `run_in_background`), Claude ends its turn, and the session sits there until the job reports back. That idle stretch is the cheapest moment to compact: no turn is running, nothing is lost mid-task, and the job's report then lands in a small context instead of a 300k-token one. This plugin runs `/compact` for you at that moment, and tells the summary which tasks are still running so Claude waits for them instead of starting them again.
+
+## Install
+
+At the prompt of a Claude Code session in a terminal:
+
+```
+/plugin marketplace add samuelfrench/claude-compact-on-wait
+/plugin install compact-on-wait@compact-on-wait
+```
+
+Or in one line: `/plugin install compact-on-wait --marketplace samuelfrench/claude-compact-on-wait`. From a shell: `claude plugin marketplace add samuelfrench/claude-compact-on-wait` then `claude plugin install compact-on-wait@compact-on-wait`.
+
+It needs a Claude Code build with hooks modules (the plugin "mod" API). It was written against Claude Code 2.1.334's API and tested on 2.1.335. That API is early access and can change between releases.
+
+## When it compacts
+
+All of these must hold:
+
+1. **The main turn has ended** with a normal answer. An interrupted turn (Esc), an API error or a refusal ends the wait instead: you are at the keyboard.
+2. **Background work started during that turn is still running.** Claude Code's Stop event lists the work in flight; a wait starts when a turn ends with work that was not in flight at the turn end before. A long-lived task (a dev server you keep chatting over) is one wait, not one per turn, and a prompt you send ends the wait.
+3. **Nobody is about to type.** The plugin waits `delaySeconds` (5) after the turn, so a queued prompt or a quick reply goes first. It holds off while the prompt box has unsent text or a dialog (permission prompt, question) is open, and looks again every 15 s for up to 30 minutes.
+4. **The context is big enough:** at least `minTokens` (100,000) input tokens on the last response.
+5. **Not twice in one wait,** and not within `cooldownMinutes` (10) of its last compaction. A `/compact` you run yourself during the wait counts as the wait's compaction.
+
+It never compacts mid-turn: `$.session.compact` only runs between turns, and the plugin checks that no turn has started before it calls it.
+
+## What the summary is told
+
+Every compaction of the main conversation while background work runs (this plugin's, your `/compact`, autocompact) gets this added to its instructions:
+
+```
+[compact-on-wait] Background work is still running. It reports back by itself after this compaction:
+- subagent a7c3f1e2: Audit the parser (agent type general-purpose)
+- shell b9k2x: npm test
+Keep each task's id and purpose in the summary. After the compaction, wait for these tasks' completion notifications; do not start them again and do not redo their work.
+The same list is saved at ~/.local/state/claude-compact-on-wait/<session id>.handoff.md.
+```
+
+Before its own compaction the plugin writes that list to the handoff file. A line in the transcript says it is compacting: `compact-on-wait: compacting while 2 background tasks are running (142k tokens)`.
+
+## Settings
+
+Set them in `/config` (each is a row there), or under `pluginConfigs["compact-on-wait@compact-on-wait"].options` in `~/.claude/settings.json`. An environment variable overrides its setting.
+
+| Setting | Default | Environment variable | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | `true` | `COMPACT_ON_WAIT` (`on`/`off`) | Off: the plugin does nothing, focus text included. |
+| `minTokens` | `100000` | `COMPACT_ON_WAIT_MIN_TOKENS` | Smallest context worth compacting. |
+| `delaySeconds` | `5` | `COMPACT_ON_WAIT_DELAY_SECONDS` | Wait after the turn ends before compacting. |
+| `cooldownMinutes` | `10` | `COMPACT_ON_WAIT_COOLDOWN_MINUTES` | Least time between two of its compactions. |
+| `focusInstructions` | `true` | | Add the running tasks to every compaction's instructions. |
+| `handoffFile` | `true` | | Write the running tasks to the handoff file first. |
+
+A value that does not parse keeps its default, and a toast at session start names it.
+
+**Kill switches:** `COMPACT_ON_WAIT=off` in the environment, `enabled` off in `/config` (takes effect at once), or a file named `STOP` in the state folder (`touch ~/.local/state/claude-compact-on-wait/STOP`; checked before every compaction, remove it to resume).
+
+## Log
+
+One JSON line per decision, private to you, in `${XDG_STATE_HOME:-~/.local/state}/claude-compact-on-wait/<session id>.jsonl` (moved to `.jsonl.1` past 512 KiB). A session that never ends a turn with background work running writes nothing.
+
+```
+{"at":"2026-12-03T01:13:38.366Z","event":"decision","action":"defer","reason":"the prompt box holds unsent text","tokens":36764,"tasks":["bwcl4lh6e"]}
+{"at":"2026-12-03T01:13:53.373Z","event":"decision","action":"compact","tokens":36764,"tasks":["bwcl4lh6e"],"handoff":".../c8efb061-....handoff.md"}
+{"at":"2026-12-03T01:14:01.509Z","event":"compacted","tokensBefore":36767,"tokensAfter":5820}
+{"at":"2026-12-03T01:14:22.674Z","event":"decision","action":"skip","reason":"context 37k is below the 100k minimum","tokens":36844,"tasks":["bahdfhxzh"]}
+```
+
+## How it works
+
+It is a hooks module (`hooks/register.ts`), the in-process plugin API Claude Code exposes as `register(on, options)`:
+
+- `classic.Stop` (main loop only) reads `background_tasks`, Claude Code's own list of in-flight subagents, workflows, shells and monitors.
+- `turn.start` / `turn.complete` track whether the main turn runs. After a turn that ended with new background work, a `$.clock.after` timer looks again `delaySeconds` later.
+- At that look it reads `$.session.usage()` (context size), `$.session.info()` (a dialog waiting on you), `$.prompt.read()` (unsent text) and the STOP file, then decides (`hooks/logic.ts`, pure functions).
+- It compacts with `$.session.compact({ instructions })`, the same call `/compact` makes.
+- A `session.compact` hook adds the running-task list to compactions it did not start.
+- `prompt.submit` from you (typed, Remote Control, SDK) ends the wait; task notifications and other agents' messages do not.
+
+Background subagents and shells keep running through a compaction, and their completion notifications arrive afterwards as usual. Claude Code also re-attaches its own note about each still-running shell after a compaction.
+
+## Limits
+
+- **Early-access API.** Hooks modules are early access; a Claude Code update can rename or change the events this uses. Pin a version if you depend on it.
+- **It cannot see you reading.** It treats the prompt box and open dialogs as the signal that you are there. If you are reading the last answer when the delay runs out, the compaction still happens (the answer stays on screen above the compaction line).
+- **The transcript records the compaction as `manual`** (`compactMetadata.trigger`), because Claude Code files a plugin's compaction that way.
+- **Scheduled wakeups do not count as background work** (ScheduleWakeup, `/loop`, session crons). Only tasks in `background_tasks` do.
+- **One compaction per wait.** If notifications grow the context past the minimum again while other tasks still run, it waits for the next wait; autocompact still covers overflow.
+- **A `/compact` or autocompact started mid-turn** gets the task list from the last turn end plus subagents running now; a background shell started earlier in the same turn is missing from that list.
+- **The plugin keeps its state in memory.** `/reload-plugins` or a settings change forgets the current wait (the next turn end starts fresh).
+- **Agent-team teammates** in flight count as background work.
+- Tested on Linux. macOS should work; Windows is untested.
+
+## Develop
+
+```
+node --test test/logic.spec.ts   # decision logic, plain Node 22.18+ (type stripping)
+claude plugin test .              # engine-level tests against Claude Code's own host
+claude plugin validate .
+scripts/e2e.sh                    # real session: compacts while a background shell runs (uses your login, ~1 short Sonnet session)
+claude --plugin-dir .             # try it in a session without installing
+```
+
+Type-checking: run `claude --plugin-dir .` once so Claude Code writes its types to `.claude-plugin/types/`, then `npx -p typescript tsc -p .`.
+
+## Credit
+
+[Tidy](https://github.com/jmcarthur/claude-plugins/tree/main/tidy) by jmcarthur (MIT) showed the way: it reads the Stop event's `background_tasks` to tell a wait on background work from a finished session, and runs `$.session.compact` after the turn ends. Tidy gives Claude a tool to compact itself and suggests it at boundaries; it never compacts on its own. This plugin is a separate, smaller implementation that compacts automatically. No Tidy code is copied.
+
+## License
+
+MIT

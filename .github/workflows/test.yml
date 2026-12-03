@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DISABLE_AUTOUPDATER: "1"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Decision logic (node --test)
+        run: node --test test/logic.spec.ts
+      - name: Install Claude Code (the version the plugin was tested on)
+        run: npm install -g @anthropic-ai/claude-code@2.1.335
+      - name: Validate the plugin and marketplace
+        run: claude plugin validate .
+      - name: Engine-level tests (claude plugin test)
+        run: claude plugin test .

@@ -1,0 +1,15 @@
+{
+  "name": "claude-compact-on-wait",
+  "private": true,
+  "description": "Claude Code plugin: compacts the conversation while the session waits on background work.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/logic.spec.ts && claude plugin test .",
+    "test:unit": "node --test test/logic.spec.ts",
+    "test:plugin": "claude plugin test .",
+    "validate": "claude plugin validate .",
+    "e2e": "scripts/e2e.sh"
+  },
+  "engines": { "node": ">=22.18" }
+}

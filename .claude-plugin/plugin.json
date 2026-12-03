@@ -1,0 +1,46 @@
+{
+  "name": "compact-on-wait",
+  "version": "0.1.0",
+  "description": "Compacts the main conversation automatically once the turn has ended and the session is only waiting on background subagents, workflows or shells.",
+  "userConfig": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Compact while waiting",
+      "description": "Off: the plugin does nothing. The COMPACT_ON_WAIT environment variable (on/off) overrides this.",
+      "default": true
+    },
+    "minTokens": {
+      "type": "number",
+      "title": "Minimum context size",
+      "description": "Compact only when the context holds at least this many tokens. COMPACT_ON_WAIT_MIN_TOKENS overrides this.",
+      "default": 100000
+    },
+    "delaySeconds": {
+      "type": "number",
+      "title": "Delay after the turn",
+      "description": "Seconds to wait after the turn ends before compacting, so a queued prompt or a quick reply goes first. COMPACT_ON_WAIT_DELAY_SECONDS overrides this.",
+      "default": 5
+    },
+    "cooldownMinutes": {
+      "type": "number",
+      "title": "Cooldown",
+      "description": "Least minutes between two compactions this plugin starts. COMPACT_ON_WAIT_COOLDOWN_MINUTES overrides this.",
+      "default": 10
+    },
+    "focusInstructions": {
+      "type": "boolean",
+      "title": "Name running tasks in the summary",
+      "description": "Add the background tasks still running (ids and descriptions) to every compaction's instructions, so the summary keeps them and they are awaited, not started again.",
+      "default": true
+    },
+    "handoffFile": {
+      "type": "boolean",
+      "title": "Write a handoff file",
+      "description": "Before compacting, write the running tasks to <state dir>/claude-compact-on-wait/<session id>.handoff.md.",
+      "default": true
+    }
+  },
+  "author": { "name": "Samuel French" },
+  "license": "MIT",
+  "repository": "https://github.com/samuelfrench/claude-compact-on-wait"
+}
