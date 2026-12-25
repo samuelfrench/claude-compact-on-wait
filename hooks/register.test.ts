@@ -253,6 +253,16 @@ test("the enabled option set to off does nothing", { options: { enabled: false }
   expect(seen.compactions).toEqual([]);
 });
 
+test("a headless run (claude -p) is left alone, the focus text included", async ($, on) => {
+  const { clock, seen } = world(on);
+  await $.session.start({ ...START, isInteractive: false });
+  await turn($, [SHELL]);
+  await clock.advance(60_000);
+  expect(seen.compactions).toEqual([]);
+  await $.session.compact({ trigger: "auto", messages: TRANSCRIPT } as never);
+  expect(seen.compactions[0]?.instructions).toBeUndefined();
+});
+
 test("a STOP file in the state folder stops it", async ($, on) => {
   const { clock, seen, events } = world(on, { files: { [`${DIR}/STOP`]: "" } });
   await $.session.start(START);

@@ -3,7 +3,8 @@
 ## State (2026-12-25)
 
 - v0.2.0: a wait can be compacted more than once (cooldown passed and the context grown by half of `minTokens` since the last compaction), and a subagent or workflow still running after a prompt of yours starts a new wait (one minute after the answer). Why: with overlapping agents, a session of several hours was one single wait and got one compaction, and any prompt switched the plugin off until new work started.
-- Tested on Claude Code 2.1.358: `node --test test/logic.spec.ts` (38 pass), `claude plugin test .` (19 pass), `claude plugin validate .`, `tsc -p .`, and `scripts/e2e.sh` in a real session (30,329 to 6,609 tokens, the shell's notification 32 s after the compaction).
+- v0.2.1: does nothing in headless runs (`claude -p`, the SDK), so a user-scope install does not touch scheduled jobs.
+- Tested on Claude Code 2.1.358: `node --test test/logic.spec.ts` (38 pass), `claude plugin test .` (20 pass), `claude plugin validate .`, `tsc -p .`, and `scripts/e2e.sh` in a real session (30,329 to 6,609 tokens by Claude Code's figure, which leaves out the system prompt and tools; the shell's notification came 32 s after the compaction).
 - `scripts/e2e.sh` now answers the newer "Trust this repository?" question and makes its scratch folder a repository of its own, so it never trusts a folder above it.
 - CI pins `@anthropic-ai/claude-code@2.1.358`.
 - Published public 2026-12-02 (full-history gitleaks clean).

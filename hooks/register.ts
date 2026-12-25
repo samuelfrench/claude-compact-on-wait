@@ -248,7 +248,8 @@ export const register: Register = (on, options) => {
       COMPACT_ON_WAIT_DELAY_SECONDS: delay,
       COMPACT_ON_WAIT_COOLDOWN_MINUTES: cooldown,
     });
-    s.config = config;
+    // A headless run (claude -p, the SDK) has no person whose wait this fills.
+    s.config = e.isInteractive ? config : { ...config, enabled: false };
     s.sessionId = id;
     s.dir = stateDirOf({ XDG_STATE_HOME: xdg, HOME: home, USERPROFILE: profile });
     if (problems.length > 0) {

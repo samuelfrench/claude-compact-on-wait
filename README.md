@@ -19,7 +19,7 @@ It needs a Claude Code build with hooks modules (the plugin "mod" API). It was w
 
 ## When it compacts
 
-All of these must hold:
+Only in interactive sessions: headless runs (`claude -p`, the SDK) are left alone. All of these must hold:
 
 1. **The main turn has ended** with a normal answer. An interrupted turn (Esc), an API error or a refusal ends the wait instead: you are at the keyboard.
 2. **Background work is still running.** Claude Code's Stop event lists the work in flight. A wait starts when a turn ends with new work, or with a subagent or workflow still running from before. A shell you keep chatting over (a dev server) is one wait, not one per turn. A prompt you send ends the wait; the answer to it starts another while a subagent or workflow still runs.
@@ -70,6 +70,8 @@ One JSON line per decision, private to you, in `${XDG_STATE_HOME:-~/.local/state
 {"at":"2026-12-03T01:14:01.509Z","event":"compacted","tokensBefore":36767,"tokensAfter":5820}
 {"at":"2026-12-03T01:14:22.674Z","event":"decision","action":"skip","reason":"context 37k is below the 100k minimum","tokens":36844,"tasks":["bahdfhxzh"]}
 ```
+
+`tokensAfter` is Claude Code's own figure and counts the summary and kept messages only. The system prompt, tools and instruction files come on top at the next response. In one large real session a compaction went from 293k to 30k by that figure, and the next response read 108k. If your sessions start out large, raise `minTokens`.
 
 ## How it works
 
