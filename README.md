@@ -2,7 +2,7 @@
 
 A Claude Code plugin that compacts the conversation automatically while the session is only waiting on background work.
 
-You start a long job in the background (a subagent, a workflow, `npm test` with `run_in_background`), Claude ends its turn, and the session sits there until the job reports back. That idle stretch is the cheapest moment to compact: no turn is running, nothing is lost mid-task, and the job's report then lands in a small context instead of a 300k-token one. This plugin runs `/compact` for you at that moment, and tells the summary which tasks are still running so Claude waits for them instead of starting them again.
+You start a long job in the background (a subagent, a workflow, `npm test` with `run_in_background`), Claude ends its turn, and the session sits there until the job reports back. That idle stretch is a good moment to compact: no turn is running, and the job's report then lands in a small context instead of a 300k-token one. Like any compaction it drops details; see [Measured](#measured) for how many. This plugin runs `/compact` for you at that moment, and tells the summary which tasks are still running so Claude waits for them instead of starting them again.
 
 ## Install
 
@@ -16,6 +16,28 @@ At the prompt of a Claude Code session in a terminal:
 Or in one line: `/plugin install compact-on-wait --marketplace samuelfrench/claude-compact-on-wait`. From a shell: `claude plugin marketplace add samuelfrench/claude-compact-on-wait` then `claude plugin install compact-on-wait@compact-on-wait`.
 
 It needs a Claude Code build with hooks modules (the plugin "mod" API). It was written against Claude Code 2.1.334's API and tested on 2.1.358. That API is early access and can change between releases.
+
+## Measured
+
+Measured on 2026-12-25 by the author on Claude Code 2.1.358 with Opus 5.6. One person's sessions, one model, small samples.
+
+**Live test.** Six copies of one real working session, three with the plugin and three without. Each waited on a 90-second background job and then got the same 10 questions about the earlier work. The questions were written by a separate agent from the transcript, before any run.
+
+| | Without | With |
+| --- | --- | --- |
+| Context per question | 282k tokens | 67k tokens |
+| Correct answers | 30 of 30 | 21 of 30 (8, 7 and 6 of 10) |
+| Wrong answers | 0 | 0; the other 9 were "I don't know" |
+| Median time to answer | 1.0 s | 1.2 s |
+| Compaction | none | 37 to 50 s, finished 34 to 48 s before the job reported back |
+
+**Replay.** 55 interactive sessions over 4.4 weeks, run through the plugin's rules with `minTokens` at 200,000. This is an estimate: context growth is taken from the real requests, and every compaction is assumed to land at the real median size (132k tokens at the next request).
+
+- The main chats waited on background work for about 93 hours in total.
+- Tokens read by the main chats: about 9% lower. Weighted by token price, and counting the extra compactions, about 5% lower. Subagents' own usage is not included and does not change.
+- Time saved against automatic compaction: none found. Claude Code prepares most of them ahead or runs them while the chat is idle, and none of the 56 in that month held up a turn. Typing `/compact` by hand took about 14 minutes that month, over 20 times.
+
+So it is worth having if you run long sessions with many background tasks and usage limits are what stops you. If you need the chat to keep every detail, leave it off or raise `minTokens`.
 
 ## When it compacts
 

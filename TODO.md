@@ -9,6 +9,8 @@
 - CI pins `@anthropic-ai/claude-code@2.1.358`.
 - Published public 2026-12-02 (full-history gitleaks clean).
 
+- Measured 2026-12-25 (README "Measured"): 282k to 67k tokens per question, 21 of 30 recall answers against 30 of 30, no faster answers, about 5% lower price-weighted main-chat usage in a one-month replay. Idea, not built: a `focusInstructions` text that also asks the summary to keep file names, numbers and exact titles, then rerun the recall test.
+
 ## Known limits (see README "Limits")
 
 - Hooks modules are early access. A Claude Code update can rename `classic.Stop`'s `background_tasks`, `turn.complete`, `$.session.compact` or `$.prompt.read`. CI pins `@anthropic-ai/claude-code@2.1.358`; bump it deliberately and rerun `scripts/e2e.sh`.
