@@ -12,6 +12,7 @@
 import type { EngineInterface, Register, Timer } from "claude-code";
 import {
   decide,
+  delayOf,
   FOCUS_MARKER,
   focusText,
   handoffText,
@@ -20,6 +21,7 @@ import {
   mergeInstructions,
   nextWait,
   readConfig,
+  SECOND,
   stateDirOf,
   tasksOf,
   type Config,
@@ -41,6 +43,9 @@ type State = {
   lastIds: string[];
   wait?: Wait;
   lastCompactAt?: number;
+  /** The context's size at the first response after that compaction, once known. */
+  baseTokens?: number;
+  baseTimer?: Timer;
   isCompacting: boolean;
   timer?: Timer;
   firstCheckAt: number;
@@ -102,6 +107,29 @@ async function tasksNow($: EngineInterface, s: State): Promise<Task[]> {
   return [...listed, ...extra];
 }
 
+async function contextTokens($: EngineInterface): Promise<number | undefined> {
+  return (await $.session.usage().catch(() => undefined))?.context.tokens;
+}
+
+/** After a compaction the engine has no context size until the next response: looks each second for it. */
+function measureBase($: EngineInterface, s: State) {
+  s.baseTimer?.cancel();
+  s.baseTimer = $.clock.every(SECOND, async () => {
+    const tokens = await contextTokens($);
+    if (tokens === undefined || !s.baseTimer) return;
+    s.baseTimer.cancel();
+    s.baseTimer = undefined;
+    s.baseTokens = tokens;
+  });
+}
+
+/** A compaction ran, this plugin's or another: what the next one is measured against starts over. */
+function noteCompaction(s: State, at: number) {
+  s.lastCompactAt = at;
+  s.baseTokens = undefined;
+  s.rejections = 0;
+}
+
 function schedule($: EngineInterface, s: State, ms: number) {
   cancelTimer(s);
   s.timer = $.clock.after(ms, () => void check($, s));
@@ -116,6 +144,7 @@ async function check($: EngineInterface, s: State) {
     $.session.usage().catch(() => undefined),
     $.prompt.read().catch(() => ({ text: "", cursor: 0 })),
   ]);
+  if (s.lastCompactAt !== undefined) s.baseTokens ??= usage?.context.tokens;
   const decision: Decision = decide({
     config: s.config,
     isStopped,
@@ -128,6 +157,7 @@ async function check($: EngineInterface, s: State) {
     contextTokens: usage?.context.tokens,
     now,
     lastCompactAt: s.lastCompactAt,
+    baseTokens: s.baseTokens,
     firstCheckAt: s.firstCheckAt,
   });
   const tokens = usage?.context.tokens;
@@ -147,8 +177,7 @@ async function check($: EngineInterface, s: State) {
 }
 
 async function compact($: EngineInterface, s: State, tokens: number) {
-  const wait = s.wait;
-  if (!wait) return;
+  if (!s.wait) return;
   s.isCompacting = true;
   const now = await $.clock.now();
   try {
@@ -172,8 +201,7 @@ async function compact($: EngineInterface, s: State, tokens: number) {
     } else {
       await log($, s, { event: "compacted", tokensBefore: result.tokensBefore, tokensAfter: result.tokensAfter });
     }
-    wait.compactedAt = now;
-    s.lastCompactAt = now;
+    noteCompaction(s, now);
   } catch (error) {
     // $.session.compact rejects while a turn runs: a notification or a queued
     // prompt started one first. That turn's end looks again.
@@ -235,6 +263,7 @@ export const register: Register = (on, options) => {
       s.isTurnRunning = true;
       s.turnStartedAt = await $.clock.now();
       cancelTimer(s);
+      if (s.lastCompactAt !== undefined && s.baseTokens === undefined) measureBase($, s);
     }
     return next(e);
   });
@@ -260,6 +289,8 @@ export const register: Register = (on, options) => {
     const result = await next(e);
     if (e.agentId !== undefined) return result;
     s.isTurnRunning = false;
+    s.baseTimer?.cancel();
+    s.baseTimer = undefined;
     const now = await $.clock.now();
     if (e.reason !== "answer" || e.isAborted) {
       // An interrupt means the person is here; an error or refusal is theirs to read.
@@ -271,7 +302,7 @@ export const register: Register = (on, options) => {
     const tasks = stop?.tasks ?? [];
     const ids = tasks.map((t) => t.id);
     const before = s.wait;
-    s.wait = nextWait(s.wait, s.lastIds, ids, now);
+    s.wait = nextWait(s.wait, s.lastIds, tasks, now);
     if (s.wait !== before && s.wait?.startedAt === now) s.rejections = 0;
     s.tasks = tasks;
     s.lastIds = ids;
@@ -285,18 +316,14 @@ export const register: Register = (on, options) => {
         });
       return result;
     }
-    if (s.wait.compactedAt !== undefined || !s.config.enabled) {
-      await log($, s, {
-        event: "decision",
-        action: "skip",
-        reason: s.config.enabled ? "already compacted during this wait" : "disabled",
-        tasks: ids,
-      });
+    if (!s.config.enabled) {
+      await log($, s, { event: "decision", action: "skip", reason: "disabled", tasks: ids });
       return result;
     }
-    s.firstCheckAt = now + s.config.delayMs;
+    const delayMs = delayOf(s.wait, s.config);
+    s.firstCheckAt = now + delayMs;
     s.lastDeferReason = undefined;
-    schedule($, s, s.config.delayMs);
+    schedule($, s, delayMs);
     return result;
   });
 
@@ -311,16 +338,15 @@ export const register: Register = (on, options) => {
     }
     const result = await next(input);
     if (e.agentId === undefined && e.trigger !== "precompute" && result.skip === undefined && !s.isCompacting) {
-      // Someone else compacted during the wait: this wait needs no second one.
-      const now = await $.clock.now();
-      if (s.wait) s.wait.compactedAt = now;
-      s.lastCompactAt = now;
+      // Someone else compacted: the cooldown and the growth count from here.
+      noteCompaction(s, await $.clock.now());
     }
     return result;
   }).catch(($, e, next) => next(e));
 
   on("session.end", async ($, e, next) => {
     cancelTimer(s);
+    s.baseTimer?.cancel();
     return next(e);
   });
 };

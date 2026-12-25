@@ -8,6 +8,7 @@ import {
   MINUTE,
   SECOND,
   decide,
+  delayOf,
   focusText,
   handoffText,
   isPersonsOrigin,
@@ -18,9 +19,12 @@ import {
   taskLine,
   tasksOf,
   type Snapshot,
+  type Task,
 } from "../hooks/logic.ts";
 
 const NOW = Date.parse("2026-12-02T12:00:00Z");
+const shell = (id: string): Task => ({ id, type: "shell" });
+const agent = (id: string): Task => ({ id, type: "subagent" });
 
 function snapshot(over: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -122,30 +126,39 @@ describe("tasksOf", () => {
 
 describe("nextWait", () => {
   test("new work at a turn end starts a wait", () => {
-    assert.deepEqual(nextWait(undefined, [], ["a1"], NOW), { ids: ["a1"], startedAt: NOW });
+    assert.deepEqual(nextWait(undefined, [], [agent("a1")], NOW), { ids: ["a1"], startedAt: NOW });
   });
 
   test("nothing in flight is no wait", () => {
     assert.equal(nextWait({ ids: ["a1"], startedAt: 0 }, ["a1"], [], NOW), undefined);
   });
 
-  test("work that was already in flight at the last turn end starts no wait", () => {
+  test("a shell that was already in flight at the last turn end starts no wait", () => {
     // A dev server started long ago, and the person chatting since: not a wait.
-    assert.equal(nextWait(undefined, ["dev"], ["dev"], NOW), undefined);
+    assert.equal(nextWait(undefined, ["dev"], [shell("dev")], NOW), undefined);
   });
 
-  test("a wait goes on while any of its work runs, and keeps its compaction mark", () => {
-    const wait = { ids: ["a1", "a2"], startedAt: NOW - MINUTE, compactedAt: NOW - 30 * SECOND };
-    assert.deepEqual(nextWait(wait, ["a1", "a2"], ["a2", "a3"], NOW), {
+  test("a subagent or workflow still running after the person's prompt is a resumed wait, with a longer delay", () => {
+    for (const type of ["subagent", "workflow"]) {
+      const wait = nextWait(undefined, ["a1", "dev"], [{ id: "a1", type }, shell("dev")], NOW);
+      assert.deepEqual(wait, { ids: ["a1", "dev"], startedAt: NOW, isResumed: true });
+      assert.equal(delayOf(wait!, DEFAULTS), MINUTE);
+      assert.equal(delayOf(wait!, { ...DEFAULTS, delayMs: 5 * MINUTE }), 5 * MINUTE);
+    }
+    assert.equal(delayOf({ ids: ["a1"], startedAt: NOW }, DEFAULTS), 5 * SECOND);
+  });
+
+  test("a wait goes on while any of its work runs", () => {
+    const wait = { ids: ["a1", "a2"], startedAt: NOW - MINUTE, isResumed: true };
+    assert.deepEqual(nextWait(wait, ["a1", "a2"], [agent("a2"), agent("a3")], NOW), {
       ids: ["a2", "a3"],
       startedAt: NOW - MINUTE,
-      compactedAt: NOW - 30 * SECOND,
     });
   });
 
   test("once all of a wait's work is gone, new work starts a new wait", () => {
-    const wait = { ids: ["a1"], startedAt: NOW - MINUTE, compactedAt: NOW - 30 * SECOND };
-    assert.deepEqual(nextWait(wait, ["a1"], ["b1"], NOW), { ids: ["b1"], startedAt: NOW });
+    const wait = { ids: ["a1"], startedAt: NOW - MINUTE };
+    assert.deepEqual(nextWait(wait, ["a1"], [shell("b1")], NOW), { ids: ["b1"], startedAt: NOW });
   });
 });
 
@@ -169,9 +182,15 @@ describe("decide", () => {
     assert.deepEqual(decide(snapshot({ wait: undefined })), { action: "skip", reason: "no wait on background work" });
   });
 
-  test("skips a wait that already had its compaction", () => {
-    const d = decide(snapshot({ wait: { ids: ["a1"], startedAt: NOW - MINUTE, compactedAt: NOW - SECOND } }));
-    assert.deepEqual(d, { action: "skip", reason: "already compacted during this wait" });
+  test("compacts again only once the context has grown by half the minimum since the last compaction", () => {
+    const later = { lastCompactAt: NOW - 20 * MINUTE, contextTokens: 150_000 };
+    assert.deepEqual(decide(snapshot({ ...later, baseTokens: 110_000 })), {
+      action: "skip",
+      reason: "context grew 40k since the last compaction, under 50k",
+    });
+    assert.equal(decide(snapshot({ ...later, baseTokens: 100_000 })).action, "compact");
+    // Size after the last compaction unknown: no growth to show for it.
+    assert.equal(decide(snapshot(later)).action, "skip");
   });
 
   test("never compacts while a turn runs", () => {
@@ -216,9 +235,9 @@ describe("decide", () => {
   });
 
   test("defers until the cooldown since the last compaction has passed", () => {
-    const d = decide(snapshot({ lastCompactAt: NOW - 4 * MINUTE }));
+    const d = decide(snapshot({ lastCompactAt: NOW - 4 * MINUTE, baseTokens: 40_000 }));
     assert.deepEqual(d, { action: "defer", reason: "cooldown, 360 s left", retryInMs: 6 * MINUTE });
-    assert.equal(decide(snapshot({ lastCompactAt: NOW - 10 * MINUTE })).action, "compact");
+    assert.equal(decide(snapshot({ lastCompactAt: NOW - 10 * MINUTE, baseTokens: 40_000 })).action, "compact");
   });
 
   test("gives up on a wait held off for too long", () => {

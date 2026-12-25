@@ -143,30 +143,42 @@ export function tasksOf(reported: readonly Task[] | undefined): Task[] {
   return tasks;
 }
 
+/** Work that ends by itself and reports back, unlike a shell or monitor that may run all day. */
+const REPORTS_BACK = ["subagent", "workflow"];
+
 /**
  * A wait on background work: it starts at the first turn end that has work in
  * flight which was not in flight at the turn end before, and goes on while any
  * of its work is still in flight. New work that starts during a wait joins it.
- * A prompt the person sends ends it (the caller drops it), so a long-lived
- * task such as a dev server is one wait, not one per turn.
+ * A prompt the person sends ends it (the caller drops it). The turn that
+ * answers them starts a new one while a subagent or workflow still runs; a
+ * long-lived shell such as a dev server stays one wait, not one per turn.
  */
 export type Wait = {
   ids: string[];
   startedAt: number;
-  /** Set once a compaction ran during this wait: one per wait. */
-  compactedAt?: number;
+  /** All of its work was already running before the person's last prompt: they may still be here. */
+  isResumed?: boolean;
 };
 
 export function nextWait(
   wait: Wait | undefined,
   lastIds: readonly string[],
-  ids: readonly string[],
+  tasks: readonly Task[],
   now: number,
 ): Wait | undefined {
+  const ids = tasks.map((task) => task.id);
   if (ids.length === 0) return undefined;
-  if (wait && wait.ids.some((id) => ids.includes(id))) return { ...wait, ids: [...ids] };
-  const fresh = ids.filter((id) => !lastIds.includes(id));
-  return fresh.length > 0 ? { ids: [...ids], startedAt: now } : undefined;
+  if (wait && wait.ids.some((id) => ids.includes(id))) return { ids, startedAt: wait.startedAt };
+  if (ids.some((id) => !lastIds.includes(id))) return { ids, startedAt: now };
+  return tasks.some((task) => REPORTS_BACK.includes(task.type)) ? { ids, startedAt: now, isResumed: true } : undefined;
+}
+
+/** Least delay for a resumed wait: the person was just here and may reply. */
+export const RESUMED_DELAY = MINUTE;
+
+export function delayOf(wait: Wait, config: Config): number {
+  return wait.isResumed ? Math.max(config.delayMs, RESUMED_DELAY) : config.delayMs;
 }
 
 /** What the plugin sees when it looks, some seconds after the turn ended. */
@@ -186,6 +198,8 @@ export type Snapshot = {
   contextTokens: number | undefined;
   now: number;
   lastCompactAt: number | undefined;
+  /** The context's size at the first response after the last compaction. */
+  baseTokens?: number;
   /** When the first look of this wait ran. */
   firstCheckAt: number;
 };
@@ -201,12 +215,19 @@ export function decide(s: Snapshot): Decision {
   if (!s.config.enabled) return { action: "skip", reason: "disabled" };
   if (s.isStopped) return { action: "skip", reason: "STOP file present" };
   if (!s.wait) return { action: "skip", reason: "no wait on background work" };
-  if (s.wait.compactedAt !== undefined) return { action: "skip", reason: "already compacted during this wait" };
   if (s.isCompacting) return { action: "skip", reason: "a compaction is already running" };
   if (s.isTurnRunning) return { action: "skip", reason: "a turn is running" };
   if (s.contextTokens === undefined) return { action: "skip", reason: "context size unknown" };
   if (s.contextTokens < s.config.minTokens)
     return { action: "skip", reason: `context ${k(s.contextTokens)} is below the ${k(s.config.minTokens)} minimum` };
+  // The summary, system prompt and tools stay in the context, so a session can
+  // sit above the minimum right after a compaction. Another one pays only once
+  // the conversation has grown again.
+  if (s.lastCompactAt !== undefined) {
+    const grown = s.contextTokens - (s.baseTokens ?? s.contextTokens);
+    if (grown < s.config.minTokens / 2)
+      return { action: "skip", reason: `context grew ${k(grown)} since the last compaction, under ${k(s.config.minTokens / 2)}` };
+  }
 
   const held = holdOf(s);
   if (held === undefined) return { action: "compact" };

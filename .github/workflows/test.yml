@@ -22,7 +22,7 @@ jobs:
       - name: Decision logic (node --test)
         run: node --test test/logic.spec.ts
       - name: Install Claude Code (the version the plugin was tested on)
-        run: npm install -g @anthropic-ai/claude-code@2.1.335
+        run: npm install -g @anthropic-ai/claude-code@2.1.358
       - name: Validate the plugin and marketplace
         run: claude plugin validate .
       - name: Engine-level tests (claude plugin test)

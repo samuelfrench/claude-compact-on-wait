@@ -1,6 +1,6 @@
 {
   "name": "compact-on-wait",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compacts the main conversation automatically once the turn has ended and the session is only waiting on background subagents, workflows or shells.",
   "userConfig": {
     "enabled": {

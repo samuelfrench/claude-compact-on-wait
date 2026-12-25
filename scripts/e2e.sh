@@ -12,7 +12,7 @@
 # Sonnet session. Your own user settings, plugins and MCP servers are not
 # loaded (--setting-sources project,local --strict-mcp-config).
 #
-# Usage: scripts/e2e.sh            (needs claude, tmux, python3)
+# Usage: scripts/e2e.sh            (needs claude, git, tmux, python3)
 #        E2E_SLEEP=90 scripts/e2e.sh
 set -euo pipefail
 
@@ -24,6 +24,8 @@ SOCK="compact-on-wait-e2e-$$"
 CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 LOG="$WORK/state/claude-compact-on-wait/$SID.jsonl"
 mkdir -p "$WORK/cwd" "$WORK/state"
+# Its own repository, so the trust question is about this folder and not a repository above it.
+git init -q "$WORK/cwd"
 
 cleanup() { tmux -L "$SOCK" kill-server 2>/dev/null || true; }
 trap cleanup EXIT
@@ -67,7 +69,7 @@ tmux -L "$SOCK" new-session -d -s e2e -x 200 -y 50 "$WORK/run.sh"
 # The new folder asks for trust once.
 for _ in $(seq 30); do
   screen=$(pane)
-  if grep -q 'trust this folder' <<<"$screen"; then
+  if grep -qiE 'trust this (folder|repository)' <<<"$screen"; then
     tmux -L "$SOCK" send-keys -t e2e Down
     sleep 0.5
     tmux -L "$SOCK" send-keys -t e2e Enter

@@ -28,7 +28,7 @@ function world(on: On, setup: Setup = {}) {
   mock.env(on, { HOME, ...setup.env });
   const files = new Map(Object.entries(setup.files ?? {}));
   const state = {
-    tokens: setup.tokens ?? 150_000,
+    tokens: (setup.tokens ?? 150_000) as number | undefined,
     draft: "",
     status: "busy" as "busy" | "waiting" | "idle",
     agents: [] as Record<string, unknown>[],
@@ -86,6 +86,10 @@ type T = Parameters<TestBody>[0];
 /** One main turn that ends with `tasks` in flight. */
 async function turn($: T, tasks: readonly object[], reason: "answer" | "aborted" = "answer") {
   await $.turn.start({ turnId: "t", text: "" } as never);
+  await endTurn($, tasks, reason);
+}
+
+async function endTurn($: T, tasks: readonly object[], reason: "answer" | "aborted" = "answer") {
   await $.classic.Stop({ stop_hook_active: false, background_tasks: tasks, session_crons: [] } as never);
   await $.turn.complete({ reason, answer: "", durationMs: 1, turnId: "t", isAborted: reason === "aborted" } as never);
 }
@@ -165,15 +169,40 @@ test("a dialog waiting on the person holds the compaction", async ($, on) => {
   expect(seen.compactions).toHaveLength(1);
 });
 
-test("one compaction per wait: later turn ends of the same wait leave it alone", async ($, on) => {
-  const { clock, seen } = world(on);
+test("compacts again in the same wait once the context has grown and the cooldown has passed", async ($, on) => {
+  const { clock, seen, state, events } = world(on);
   await $.session.start(START);
   await turn($, [SHELL, AGENT]);
   await clock.advance(6_000);
   expect(seen.compactions).toHaveLength(1);
-  // The agent reports back; its turn ends with the shell still running.
-  await turn($, [SHELL]);
+  // The engine has no context size until the first response after a compaction.
+  state.tokens = undefined;
+  await $.turn.start({ turnId: "t2", text: "" } as never);
+  await clock.advance(2_000);
+  state.tokens = 105_000;
+  await clock.advance(2_000);
+  state.tokens = 130_000;
+  await endTurn($, [SHELL]);
   await clock.advance(60 * 60_000);
+  expect(seen.compactions).toHaveLength(1);
+  expect(events().at(-1)?.reason).toBe("context grew 25k since the last compaction, under 50k");
+  state.tokens = 160_000;
+  await turn($, [SHELL]);
+  await clock.advance(6_000);
+  expect(seen.compactions).toHaveLength(2);
+});
+
+test("a subagent still running after the person's prompt is waited on again, a minute after the answer", async ($, on) => {
+  const { clock, seen, state } = world(on, { tokens: 50_000 });
+  await $.session.start(START);
+  await turn($, [AGENT]); // too small to compact
+  await clock.advance(6_000);
+  await $.prompt.submit({ text: "how is it going?", origin: { kind: "composer" } } as never);
+  state.tokens = 150_000;
+  await turn($, [AGENT]);
+  await clock.advance(55_000);
+  expect(seen.compactions).toEqual([]);
+  await clock.advance(6_000);
   expect(seen.compactions).toHaveLength(1);
 });
 
@@ -244,7 +273,7 @@ test("environment overrides apply: a small minimum and no delay", async ($, on) 
   expect(seen.compactions).toHaveLength(1);
 });
 
-test("a /compact during a wait gets the running tasks as focus, and counts as the wait's compaction", async ($, on) => {
+test("a /compact during a wait gets the running tasks as focus, and starts the cooldown", async ($, on) => {
   const { clock, seen } = world(on);
   await $.session.start(START);
   await turn($, [SHELL]);

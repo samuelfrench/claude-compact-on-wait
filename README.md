@@ -15,17 +15,17 @@ At the prompt of a Claude Code session in a terminal:
 
 Or in one line: `/plugin install compact-on-wait --marketplace samuelfrench/claude-compact-on-wait`. From a shell: `claude plugin marketplace add samuelfrench/claude-compact-on-wait` then `claude plugin install compact-on-wait@compact-on-wait`.
 
-It needs a Claude Code build with hooks modules (the plugin "mod" API). It was written against Claude Code 2.1.334's API and tested on 2.1.335. That API is early access and can change between releases.
+It needs a Claude Code build with hooks modules (the plugin "mod" API). It was written against Claude Code 2.1.334's API and tested on 2.1.358. That API is early access and can change between releases.
 
 ## When it compacts
 
 All of these must hold:
 
 1. **The main turn has ended** with a normal answer. An interrupted turn (Esc), an API error or a refusal ends the wait instead: you are at the keyboard.
-2. **Background work started during that turn is still running.** Claude Code's Stop event lists the work in flight; a wait starts when a turn ends with work that was not in flight at the turn end before. A long-lived task (a dev server you keep chatting over) is one wait, not one per turn, and a prompt you send ends the wait.
-3. **Nobody is about to type.** The plugin waits `delaySeconds` (5) after the turn, so a queued prompt or a quick reply goes first. It holds off while the prompt box has unsent text or a dialog (permission prompt, question) is open, and looks again every 15 s for up to 30 minutes.
+2. **Background work is still running.** Claude Code's Stop event lists the work in flight. A wait starts when a turn ends with new work, or with a subagent or workflow still running from before. A shell you keep chatting over (a dev server) is one wait, not one per turn. A prompt you send ends the wait; the answer to it starts another while a subagent or workflow still runs.
+3. **Nobody is about to type.** The plugin waits `delaySeconds` (5) after the turn, so a queued prompt or a quick reply goes first; after a prompt of yours, with no new work started, it waits a minute. It holds off while the prompt box has unsent text or a dialog (permission prompt, question) is open, and looks again every 15 s for up to 30 minutes.
 4. **The context is big enough:** at least `minTokens` (100,000) input tokens on the last response.
-5. **Not twice in one wait,** and not within `cooldownMinutes` (10) of its last compaction. A `/compact` you run yourself during the wait counts as the wait's compaction.
+5. **The last compaction is old enough and has been used up:** at least `cooldownMinutes` (10) ago, and the context has grown by at least half of `minTokens` since. A long wait can so be compacted more than once, and a session whose tools and instruction files alone exceed the minimum is not compacted over and over. A `/compact` you run yourself and an autocompact count as the last compaction too.
 
 It never compacts mid-turn: `$.session.compact` only runs between turns, and the plugin checks that no turn has started before it calls it.
 
@@ -90,7 +90,6 @@ Background subagents and shells keep running through a compaction, and their com
 - **It cannot see you reading.** It treats the prompt box and open dialogs as the signal that you are there. If you are reading the last answer when the delay runs out, the compaction still happens (the answer stays on screen above the compaction line).
 - **The transcript records the compaction as `manual`** (`compactMetadata.trigger`), because Claude Code files a plugin's compaction that way.
 - **Scheduled wakeups do not count as background work** (ScheduleWakeup, `/loop`, session crons). Only tasks in `background_tasks` do.
-- **One compaction per wait.** If notifications grow the context past the minimum again while other tasks still run, it waits for the next wait; autocompact still covers overflow.
 - **A `/compact` or autocompact started mid-turn** gets the task list from the last turn end plus subagents running now; a background shell started earlier in the same turn is missing from that list.
 - **The plugin keeps its state in memory.** `/reload-plugins` or a settings change forgets the current wait (the next turn end starts fresh).
 - **Agent-team teammates** in flight count as background work.
@@ -107,6 +106,10 @@ claude --plugin-dir .             # try it in a session without installing
 ```
 
 Type-checking: run `claude --plugin-dir .` once so Claude Code writes its types to `.claude-plugin/types/`, then `npx -p typescript tsc -p .`.
+
+## Claude Code's own idle compaction
+
+Claude Code also compacts by itself (`idleCompaction`, on by default): once a conversation of 200,000 tokens or more has been left alone for about an hour, just before its prompt cache expires. That is about cache cost, not about using the wait. This plugin acts seconds after the turn ends and from 100,000 tokens. The two work together.
 
 ## Credit
 
